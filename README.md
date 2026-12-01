@@ -434,6 +434,19 @@ The bot also starts a tiny HTTP server on `$PORT` (default `3000`):
 - `GET /` → `☁️ Astral Cloud is running`
 - `GET /health` → JSON: `{ ok, bot, uptimeSec, reconnects, lastDisconnectCode }`
   where `bot` is `open`, `connecting`, `closed`, `replaced` or `logged_out`.
+- `GET /stats` → everything `/health` has, plus much more — a full JSON
+  dashboard for checking on the bot from a browser:
+
+  | Block | What it shows |
+  |---|---|
+  | `bot` | connection state, how long it's been in that state (`stateSec`), reconnects, last disconnect code, whether the session is paired |
+  | `messages` | messages seen this run, commands run, handler errors, and the top 10 most-used commands |
+  | `process` | Node version, process uptime, memory (RSS/heap) and CPU seconds |
+  | `host` | platform, CPU count, free/total memory, load average |
+  | `storage` | MongoDB vs local files (and whether Mongo is connected right now) |
+
+All three answer `HEAD` too, and none expose the bot number, session data or
+any secrets — `/stats` is safe to share.
 
 Point an uptime pinger (UptimeRobot / cron-job.org) at `/health` to keep a
 free web service awake. On Render use Start Command `npm start`.

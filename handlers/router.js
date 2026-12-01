@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const stats = require("../utils/stats");
 const { extractText } = require("../utils/extractText");
 const { buildMenu, PREFIX } = require("../commands/menu");
 const { getTime, getDate, getTimeForCountry } = require("../commands/datetime");
@@ -87,6 +88,9 @@ async function handleMessage(sock, msg) {
   const [rawCommand, ...args] = text.slice(PREFIX.length).trim().split(/\s+/);
   const command = rawCommand.toLowerCase();
   const argText = args.join(" ");
+
+  // /stats counts this session's per-command usage (utils/stats.js).
+  stats.bumpCommand(command);
 
   const pushName = msg.pushName || "there";
 
