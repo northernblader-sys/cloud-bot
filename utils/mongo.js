@@ -17,6 +17,13 @@ function enabled() {
   return !!URI;
 }
 
+// True only after connect() has actually succeeded (and before close()).
+// /stats uses this to report whether Mongo is up right now — unlike db
+// presence inside command handlers, this must never throw.
+function ready() {
+  return !!db;
+}
+
 async function connect() {
   if (!URI) return null;
   if (db) return db;
@@ -44,4 +51,4 @@ async function close() {
   } catch {}
 }
 
-module.exports = { enabled, connect, getCollection, close, BOT_ID, DB_NAME };
+module.exports = { enabled, ready, connect, getCollection, close, BOT_ID, DB_NAME };

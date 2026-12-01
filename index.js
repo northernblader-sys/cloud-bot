@@ -12,6 +12,10 @@ const { Boom } = require("@hapi/boom");
 const pino = require("pino");
 const path = require("path");
 const http = require("http");
+const os = require("os");
+
+const pkg = require("./package.json");
+const stats = require("./utils/stats");
 
 const { handleMessage } = require("./handlers/router");
 const { startVerification } = require("./middleware/joinVerification");
@@ -24,17 +28,62 @@ const { loadAuth } = require("./utils/authLoader");
 const { getCachedMetadata, invalidateGroupMetadata } = require("./utils/groupPermissions");
 const { installYtDlp } = require("./utils/ytdlp");
 
-// ── Health endpoint ────────────────────────────────────────────────
+// ── HTTP endpoints ─────────────────────────────────────────────────
 // Lets hosts that need an open HTTP port (Render web service, etc.) run the
 // bot, and gives an uptime pinger (UptimeRobot, cron-job.org) something to hit.
-//   GET /        -> plain text
-//   GET /health  -> JSON status (also answers HEAD)
+//   GET /        -> plain text (also answers HEAD)
+//   GET /health  -> tiny JSON status for pingers (also answers HEAD)
+//   GET /stats   -> full JSON dashboard: bot state, message/command counters,
+//                   process + host numbers, storage mode (also answers HEAD)
 const PORT = Number(process.env.PORT) || 3000;
 const botState = { connection: "starting", since: Date.now(), reconnects: 0, lastCode: null };
 
 http
   .createServer((req, res) => {
     const url = (req.url || "/").split("?")[0];
+    if (url === "/stats") {
+      const mem = process.memoryUsage();
+      const cpu = process.cpuUsage();
+      const now = Date.now();
+      const body = JSON.stringify({
+        ok: true,
+        service: pkg.name,
+        version: pkg.version,
+        now: new Date(now).toISOString(),
+        bot: {
+          connection: botState.connection,
+          stateSince: new Date(botState.since).toISOString(),
+          stateSec: Math.round((now - botState.since) / 1000),
+          reconnects: botState.reconnects,
+          lastDisconnectCode: botState.lastCode,
+          // null while the first socket is still being created
+          paired: currentSock?.authState?.creds?.registered ?? null,
+        },
+        messages: stats.snapshot(),
+        process: {
+          pid: process.pid,
+          node: process.version,
+          uptimeSec: Math.round(process.uptime()),
+          rssMb: +(mem.rss / 1048576).toFixed(1),
+          heapUsedMb: +(mem.heapUsed / 1048576).toFixed(1),
+          heapTotalMb: +(mem.heapTotal / 1048576).toFixed(1),
+          cpuUserSec: +(cpu.user / 1e6).toFixed(1),
+          cpuSystemSec: +(cpu.system / 1e6).toFixed(1),
+        },
+        host: {
+          platform: `${os.platform()}-${os.arch()}`,
+          cpus: os.cpus().length,
+          freeMemMb: Math.round(os.freemem() / 1048576),
+          totalMemMb: Math.round(os.totalmem() / 1048576),
+          load1: +os.loadavg()[0].toFixed(2),
+        },
+        storage: mongo.enabled()
+          ? { mode: "mongodb", connected: mongo.ready(), botId: mongo.BOT_ID, db: mongo.DB_NAME }
+          : { mode: "local-files" },
+      });
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return res.end(req.method === "HEAD" ? undefined : body);
+    }
     if (url === "/health" || url === "/healthz") {
       const body = JSON.stringify({
         ok: true,
@@ -47,9 +96,9 @@ http
       return res.end(req.method === "HEAD" ? undefined : body);
     }
     res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
-    res.end(req.method === "HEAD" ? undefined : "☁️ Astral Cloud is running");
+    res.end(req.method === "HEAD" ? undefined : "☁️ Astral Cloud is running\nEndpoints: GET /health · GET /stats");
   })
-  .listen(PORT, "0.0.0.0", () => console.log(`HTTP endpoint listening on :${PORT} (/ and /health)`));
+  .listen(PORT, "0.0.0.0", () => console.log(`HTTP endpoint listening on :${PORT} (/ · /health · /stats)`));
 
 // Hardcoded bot number for pairing (digits only, country code + number, no + or spaces).
 // Can be overridden with a BOT_NUMBER env var in Render; otherwise uses the default below.
@@ -149,6 +198,10 @@ async function startBot() {
 
   sock.ev.on("connection.update", (update) => {
     const { connection, lastDisconnect } = update;
+    // /stats reports how long the bot has been in its current state, so
+    // remember when the state was last entered (qr-only updates skip this).
+    if (connection) botState.since = Date.now();
+
     if (connection === "connecting") botState.connection = "connecting";
 
     if (connection === "close") {
@@ -195,9 +248,11 @@ async function startBot() {
         if (!msg.message || msg.key.fromMe) return;
         if (msg.key.remoteJid === "status@broadcast") return;
 
+        stats.bumpMessage();
         try {
           await handleMessage(sock, msg);
         } catch (err) {
+          stats.bumpError();
           console.error("Error handling message:", err);
         }
       })
